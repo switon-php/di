@@ -12,6 +12,7 @@ namespace Switon\Di;
  * Variadics take a named list, a type-keyed list, or the remaining positional arguments.
  * Object parameters can resolve a named slot using the parameter name.
  *
+ * @see \Switon\Invoking\InvokerInterface Method guards and interceptors (switon/invoker)
  * @see \Switon\Di\Container
  * @see \Switon\Di\Injector::resolveDependency()
  */

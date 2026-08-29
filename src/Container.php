@@ -73,15 +73,17 @@ class Container implements ContainerInterface
     /** @var array<string, mixed> Resolved singleton instances keyed by service ID. */
     protected array $instances = [];
 
-    /** @param array<string, mixed> $definitions Initial service definitions. */
+    /**
+     * Outside the kernel, call {@see \Switon\Di\ServiceProvider::register()} to wire the injector and invoker.
+     *
+     * @param array<string, mixed> $definitions Initial service definitions.
+     */
     public function __construct(array $definitions = [])
     {
         $this->definitions = $definitions;
 
         $this->instances[static::class] = $this;
         $this->registerSelfInterfaces();
-        // Core services (InjectorInterface, InvokerInterface) are wired by
-        // the DI ServiceProvider and lazily resolved when first needed.
     }
 
     /** Registers this container instance under every interface it implements. */
