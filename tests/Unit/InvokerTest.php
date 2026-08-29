@@ -27,6 +27,23 @@ class InvokerTest extends TestCase
         $this->invoker = $this->container->get(InvokerInterface::class);
     }
 
+    public static function staticTarget(string $label): string
+    {
+        return strtoupper($label);
+    }
+
+    public function testStaticMethodStringResolvesNamedArguments(): void
+    {
+        self::assertSame('OK', $this->invoker->invoke(self::class . '::staticTarget', ['label' => 'ok']));
+    }
+
+    public function testStaticMethodArrayReportsMissingParameter(): void
+    {
+        $this->expectException(MissingConfigurationException::class);
+        $this->expectExceptionMessage(self::class . '::staticTarget() parameter $label');
+        $this->invoker->invoke([self::class, 'staticTarget']);
+    }
+
     public function testInvokeWithArrayCallable(): void
     {
         $service = new class () {

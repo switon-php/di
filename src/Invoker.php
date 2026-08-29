@@ -11,15 +11,16 @@ use ReflectionNamedType;
 use Switon\Core\Attribute\Autowired;
 use Switon\Core\ContainerInterface;
 use Switon\Core\InjectorInterface;
+use Switon\Core\Reflections;
 use Switon\Di\Exception\MissingConfigurationException;
 use Switon\Di\Exception\MissingTypeDeclarationException;
 use Switon\Di\Exception\ServiceInjectionException;
-use Closure;
 
 use function array_key_exists;
 use function array_values;
 use function is_array;
 use function is_object;
+use function is_string;
 use function str_ends_with;
 
 /**
@@ -81,8 +82,8 @@ class Invoker implements InvokerInterface
             } elseif ($type !== null) {
                 $value = $parameters[$type] ?? null;
             } else {
-                $signature = is_array($callable)
-                    ? $callable[0]::class . '::' . $callable[1]
+                $signature = is_array($callable) || is_string($callable)
+                    ? Reflections::describeCallable($callable)
                     : $rFunction->getName();
 
                 if ($rType === null) {
@@ -110,15 +111,7 @@ class Invoker implements InvokerInterface
 
     protected function reflectCallable(callable $callable): ReflectionFunction|ReflectionMethod
     {
-        if (is_array($callable)) {
-            return new ReflectionMethod($callable[0], $callable[1]);
-        }
-
-        if (is_object($callable) && !$callable instanceof Closure) {
-            return new ReflectionMethod($callable, '__invoke');
-        }
-
-        return new ReflectionFunction($callable);
+        return Reflections::getCallable($callable);
     }
 
     protected function resolveDependency(
@@ -147,8 +140,7 @@ class Invoker implements InvokerInterface
                 : 'Check namespace, spelling, or register in config';
 
             if (is_array($callable)) {
-                $target = is_object($callable[0]) ? $callable[0]::class : $callable[0];
-                $method = $target . '::' . $callable[1];
+                $method = Reflections::describeCallable($callable);
             } elseif ($rFunction instanceof ReflectionMethod) {
                 $method = $rFunction->getDeclaringClass()->getName() . '::' . $rFunction->getName();
             } else {
