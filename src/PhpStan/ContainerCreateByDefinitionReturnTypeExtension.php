@@ -10,7 +10,7 @@ use PHPStan\Reflection\MethodReflection;
 use PHPStan\Type\Constant\ConstantStringType;
 use PHPStan\Type\DynamicMethodReturnTypeExtension;
 use PHPStan\Type\Type;
-use Switon\Core\PhpStan\ClassNameFromTypeResolver;
+use PHPStan\Type\UnionType;
 use Switon\Di\Container;
 
 /**
@@ -18,8 +18,6 @@ use Switon\Di\Container;
  */
 class ContainerCreateByDefinitionReturnTypeExtension implements DynamicMethodReturnTypeExtension
 {
-    use ClassNameFromTypeResolver;
-
     public function getClass(): string
     {
         return Container::class;
@@ -37,37 +35,30 @@ class ContainerCreateByDefinitionReturnTypeExtension implements DynamicMethodRet
             return null;
         }
 
-        $definitionType = $scope->getType($args[0]->value);
-
-        if ($definitionType->isObject()->yes()) {
-            return $definitionType;
+        $definition = $scope->getType($args[0]->value);
+        if ($definition->isArray()->yes()) {
+            $key = new ConstantStringType('class');
+            if (!$definition->hasOffsetValueType($key)->yes()) {
+                return null;
+            }
+            $definition = $definition->getOffsetValueType($key);
         }
 
-        $classType = $this->resolveClassNameFromDefinitionType($definitionType);
-        return $classType ?? null;
-    }
-
-    protected function resolveClassNameFromDefinitionType(Type $definitionType): ?Type
-    {
-        if ($definitionType->isString()->yes()) {
-            return $this->resolveClassNameType($definitionType);
+        if ($definition->isClassString()->yes()) {
+            $definition = $definition->getClassStringObjectType();
         }
 
-        if (!$definitionType->isArray()->yes()) {
+        // Invokable definitions produce a service instead of returning the factory itself.
+        if (!$definition->isObject()->yes()) {
             return null;
         }
-
-        $constantArrays = $definitionType->getConstantArrays();
-        if ($constantArrays !== []) {
-            $classNameType = $constantArrays[0]->getOffsetValueType(new ConstantStringType('class'));
-            $resolved = $this->resolveClassNameType($classNameType);
-            if ($resolved !== null) {
-                return $resolved;
+        $candidates = $definition instanceof UnionType ? $definition->getTypes() : [$definition];
+        foreach ($candidates as $candidate) {
+            if ($candidate->hasMethod('__invoke')->yes()) {
+                return null;
             }
         }
 
-        $classOffsetType = $definitionType->getOffsetValueType(new ConstantStringType('class'));
-
-        return $this->resolveClassNameType($classOffsetType);
+        return $definition;
     }
 }

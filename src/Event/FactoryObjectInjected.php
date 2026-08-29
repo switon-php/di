@@ -9,7 +9,7 @@ use Switon\Core\InjectorInterface;
 use Switon\Core\SenderAwareInterface;
 
 /**
- * Event dispatched when a factory object is injected into a property.
+ * Reports a named ID selected by the injector before lookup. Resolution can still fail.
  *
  * Log category: <code>switon.di.factory.object.injected</code>
  *
@@ -27,7 +27,9 @@ class FactoryObjectInjected implements JsonSerializable, SenderAwareInterface
         return $this->sender;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @return array{type: string, name: string, id: string}
+     */
     public function jsonSerialize(): array
     {
         return [

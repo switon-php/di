@@ -8,4 +8,5 @@ parameters:
         - phpstan-bootstrap.php
     paths:
         - src
+        - tests/PhpStan
     tmpDir: tests/.phpstan.cache

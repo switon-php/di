@@ -15,13 +15,13 @@ use function substr;
  *
  * Guidance: Use this entry when the code needs a named instance explicitly.
  * Guidance: Prefer <code>FactoryInterface</code> when the caller only needs registration, not discovery.
- * Guidance: The plain <code>Type</code> slot is the fallback for unnamed lookups.
+ * Guidance: A named lookup requires the exact <code>Type#name</code> slot. Property autowiring has separate fallback rules.
  *
  * Road-signs:
  * - explicit named lookup <code>by()</code>
  * - discover registered names <code>names()</code>
  * - factory expands <code>Type#name</code>
- * - plain <code>Type</code> still resolves the fallback slot
+ * - exact lookup: <code>Type#name</code> only
  * - property autowiring fallback lives in <code>Injector::resolveDependency()</code>
  *
  * @template T of object
@@ -39,9 +39,11 @@ class NamedLookup implements NamedLookupInterface
     #[Autowired] protected ContainerInterface $container;
 
     /**
-     * @param class-string<T> $type
+     * @template TService of T
      *
-     * @return T
+     * @param class-string<TService> $type
+     *
+     * @return TService
      */
     public function by(string $type, string $name): object
     {

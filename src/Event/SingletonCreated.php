@@ -11,14 +11,15 @@ use Switon\Core\SenderAwareInterface;
 use function get_class;
 
 /**
- * Event dispatched when a singleton instance is created by the container.
+ * Reports singleton creation when the PSR dispatcher is already cached. Cached reads and alias forwarding emit no event of their own.
  *
- * Log category: <code>switon.di.singleton.created</code>
+ * Log category: `switon.di.singleton.created`
  *
  * @see \Switon\Di\Container
  */
 class SingletonCreated implements JsonSerializable, SenderAwareInterface
 {
+    /** @param array<string, mixed> $definitions */
     public function __construct(
         public ContainerInterface $sender,
         public string $id,
@@ -33,7 +34,9 @@ class SingletonCreated implements JsonSerializable, SenderAwareInterface
         return $this->sender;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * @return array{id: string, instance: class-string}
+     */
     public function jsonSerialize(): array
     {
         return [

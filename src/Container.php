@@ -39,18 +39,14 @@ use function strpos;
 /**
  * Resolves, creates, and caches DI services from explicit definitions and auto-mapping rules.
  *
- * Guidance: Same-namespace <code>XxxInterface</code> → <code>Xxx</code> is auto-mapped; use <code>set()</code> for overrides, aliases, factories, and cross-namespace bindings.
- * Guidance: Use <code>get()</code> for shared services and <code>make()</code> for fresh instances.
- * Guidance: Named services use <code>Type#name</code> IDs; plain <code>Type</code> remains the fallback slot.
+ * Guidance: Register overrides before the first `get()` and use `make()` for per-use construction.
  *
  * Road-signs:
- * - resolve <code>get()</code>
- * - register <code>set()</code> / <code>replace()</code> / <code>remove()</code>
- * - same-namespace <code>XxxInterface</code> → <code>Xxx</code> auto-map
- * - interface IDs can own singleton instances
- * - new instance <code>make()</code>
- * - named definitions via <code>FactoryInterface</code>
- * - property injection <code>Injector</code>
+ * - A conventional `XxxInterface` resolves to `Xxx` in the same namespace.
+ * - `get()` caches by ID in this container, including separate named slots.
+ * - `set()` expands a factory into slots. Constructor definitions are stored as supplied.
+ * - `replace()` affects future lookups without changing existing references.
+ * - `has()` checks candidate IDs without constructing the dependency graph.
  *
  * @see \Switon\Di\ContainerInterface
  * @see \Switon\Di\Injector
@@ -116,6 +112,7 @@ class Container implements ContainerInterface
      *
      * @param mixed $definition Class name, instance, array config, <code>FactoryInterface</code>, or reference ID.
      *
+     * @throws RedundantAutoMappingException When a string binding repeats the interface convention.
      * @throws ServiceAlreadyResolvedException
      *
      * @see \Switon\Di\FactoryInterface::register()
@@ -464,14 +461,17 @@ class Container implements ContainerInterface
     }
 
     /**
-     * Create a new instance without singleton caching.
+     * Build an ordinary class with the supplied parameters, bypassing its shared instance.
+     *
+     * An array definition selects the class. Its configured parameters are not merged into this call.
+     * A registered non-invokable object is returned unchanged. An invokable object supplies its own result.
      *
      * @template T of object
      *
-     * @param class-string<T>|string $name Class name, interface name, or alias.
+     * @param string $name Class name, interface name, or alias.
      * @param array<int|string, mixed> $parameters Constructor arguments and property overrides.
      *
-     * @phpstan-return T Fresh instance or factory result.
+     * @return ($name is class-string<T> ? T : mixed)
      *
      * @throws NotFoundException
      * @throws CircularDependencyException

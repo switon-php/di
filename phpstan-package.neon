@@ -2,17 +2,10 @@ includes:
     - phpstan-baseline.neon
 
 parameters:
-    stubFiles:
-        - phpstan-stubs/InvokerInterface.stub
-        - phpstan-stubs/Invoker.stub
-        - phpstan-stubs/functions.stub
-        - phpstan-stubs/ReflectionFunction.stub
-        - phpstan-stubs/SingletonCreated.stub
-        - phpstan-stubs/LazyPropertyProxy.stub
-    excludePaths:
-        analyseAndScan:
-            - src/InvokerInterface.php
-            - src/Invoker.php
-            - src/Event/SingletonCreated.php
-            - src/LazyPropertyProxy.php
-            - src/Injector.php
+    ignoreErrors:
+        # Reflection selects constructors and factory methods on dynamically resolved objects.
+        -
+            identifier: argument.type
+            path: src/Container.php
+            message: '~InvokerInterface::invoke\(\) expects callable.*array\{(object|mixed), .__(construct|invoke).\} given~'
+            count: 3
