@@ -1,172 +1,193 @@
 # DI Package {#di-package}
 
-`switon/di` gives Switon apps property-based dependency injection with interface-first autowiring, named slots, and a clear shared-vs-fresh split.
+What does a service need before its constructor can run? In Switon, declare the dependencies
+next to the properties that use them. The container fills those properties first.
 
 **Key features:**
 
-- **PSR-friendly defaults:** `Psr\Container\ContainerInterface` works out of the box.
-- **Interface-first autowiring:** same-namespace `XxxInterface` → `Xxx` resolves automatically.
-- **Property injection:** `#[Autowired]` works for services, scalars, arrays, and `Lazy`.
-- **Shared vs fresh:** `get()` returns shared services; `make()` creates fresh objects.
-- **Named slots:** `Factory` maps one contract to multiple named instances.
-- **Alias redirects:** `#[Autowired]` can target `Type#name` slots with `#name` or a full service ID.
-- **Runtime lookup:** `NamedLookupInterface` handles dynamic instance selection when the name comes from data.
+- Resolve a conventional interface and implementation pair without a registration file.
+- Select different instances of one interface by property name.
+- Supply configuration, shared services and deferred dependencies through `#[Autowired]`.
 
----
+## Terms at a Glance {#terms}
+
+| Term | What it means here |
+| --- | --- |
+| Service ID | The key used for lookup and caching, usually an interface name. |
+| Definition | Instructions or an object registered under an ID. Convention can work without a definition. |
+| Property override | An explicit value for a property on the consuming service. |
+| Slot | A named service ID such as `StoreInterface#archive`. |
+| `Factory` | Registers slots and directs the plain type to `#default`. |
 
 ## Installation {#installation}
 
-**Requirements:** PHP 8.3+, `ext-json`
+Requires PHP 8.3+ and `ext-json`.
 
 ```bash
 composer require switon/di
 ```
 
----
+The examples assume a Switon application. The kernel loads `switon.yml` and registers the DI
+provider. For a [standalone container](#standalone), register the provider yourself.
 
 ## Quick Start {#quick-start}
 
-- Inject typed `#[Autowired]` properties.
-- Let the container create the object.
-
-Snippets below use illustrative `App\...` names unless a real `Switon\...` or PSR namespace appears.
+A report should stop at a configured row limit. Put the following classes in their matching files
+under `app/Service`, with the namespace and imports each file needs.
 
 ```php
 namespace App\Service;
 
 use Switon\Core\Attribute\Autowired;
 
-interface CacheInterface {}
-class Cache implements CacheInterface {}
-
-class ProductService
+interface LimitsInterface
 {
-    #[Autowired] protected CacheInterface $cache;
-    #[Autowired] protected int $ttl = 3600;
+    public function rows(): int;
+}
+
+final class Limits implements LimitsInterface
+{
+    #[Autowired] protected int $rows = 100;
+
+    public function rows(): int
+    {
+        return $this->rows;
+    }
+}
+
+final class ReportPlan
+{
+    #[Autowired] protected LimitsInterface $limits;
+    public readonly int $rowLimit;
+
+    public function __construct()
+    {
+        $this->rowLimit = $this->limits->rows();
+    }
 }
 ```
 
+With no configuration, an injected `ReportPlan` has `rowLimit` equal to `100`.
+To change the limit for every consumer of `LimitsInterface`, add this to `switon.yml`.
+
 ```yaml
-# switon.yml
-App\Service\ProductService:
-  ttl: 7200
+App\Service\LimitsInterface:
+  rows: 250
 ```
 
-- The container creates `ProductService`.
-- It injects `CacheInterface`.
-- It applies the scalar override from `switon.yml`.
+On the next boot, `ReportPlan::__construct()` reads `250`. The container found `Limits` by name,
+applied its configuration and injected it before calling the report constructor.
 
----
+### How can I try this without the kernel? {#standalone}
+
+After loading Composer's autoloader and the classes above, run this in a separate script.
+The PHP binding supplies the same value as the YAML example.
+
+```php
+use App\Service\LimitsInterface;
+use App\Service\ReportPlan;
+use Switon\Di\Container;
+use Switon\Di\ServiceProvider;
+
+$container = new Container();
+(new ServiceProvider())->register($container);
+$container->set(LimitsInterface::class, ['rows' => 250]);
+
+echo $container->get(ReportPlan::class)->rowLimit, PHP_EOL;
+```
 
 ## Core Concepts {#core-concepts}
 
-### Interface-First Autowiring {#interface-first-autowiring}
+### Which interfaces need a binding? {#interface-first-autowiring}
 
-When `XxxInterface` and `Xxx` live in the same namespace, DI resolves them without extra binding.
+For `App\Service\LimitsInterface`, DI looks for `App\Service\Limits`. A redundant string mapping
+between those names is rejected by `set()`. A configuration array can still supply values such as
+`rows`. For a different implementation, use an [explicit binding](#explicit-binding).
 
-Use explicit config when the implementation lives elsewhere, the name differs, or one contract has multiple implementations.
+### What can a property request? {#autowired-values}
 
-### `#[Autowired]` Values {#autowired-values}
+Use a typed property for a service, scalar or array. For example, `#[Autowired] protected int $rows = 100;`
+provides a default that configuration can override. An array of service IDs needs
+`#[Autowired(instances: true)]` to turn its entries into objects. See [property rules](autowired.md#value-forms).
 
-`#[Autowired]` covers four common forms:
+Choose the dependency contract before adding configuration. A required `FooInterface` resolves
+during injection. A nullable `?FooInterface` stays `null` without an explicit value, even when
+the service exists. Use `FooInterface|Lazy` to [defer a required lookup](autowired.md#autowiring-rules).
 
-- service objects
-- scalars
-- arrays
-- `Switon\Core\Lazy` for deferred resolution
+### What stays shared when I make a fresh object? {#shared-versus-fresh}
 
-Injection happens before constructor logic.
-Plain `new` skips it.
+`get()` caches by ID within one container. For an ordinary class, `make()` builds a new owner.
+The binding selects the implementation. Only the arguments you pass to `make()` override
+the class defaults for this call. This lets you swap implementations without importing
+the shared service's settings. Injected dependencies still use shared lookups.
 
-### Shared Versus Fresh {#shared-versus-fresh}
+With the standalone container above, `get(ReportPlan::class)` and `make(ReportPlan::class)`
+both see `250` through the shared dependency. Calling `make(LimitsInterface::class)` directly
+gives a new `Limits` with its own default of `100`. Pass `['rows' => 250]` to `make()` when
+the new object itself needs that override. See [object definitions](faq.md#choose-get-or-make).
 
-Use `get()` for shared services.
-Use `make()` for fresh instances.
+For static analysis, pass a class or interface name to `get()` or `make()` when possible.
+PHPStan infers `LimitsInterface` from `make(LimitsInterface::class)` and keeps both types
+when choosing between two class names. A service alias or arbitrary string gives `mixed`.
 
-- `get()` fits stable capabilities
-- `make()` fits commands, input objects, and per-use objects
+### Can two properties of the same type receive different objects? {#named-slots}
 
-### Named Slots {#named-slots}
+Yes. With a factory binding, `StoreInterface $archive` can receive `StoreInterface#archive`
+while `StoreInterface $primary` falls back to the default store.
+The [two-store example](../README.md#quick-start) shows the class and configuration together.
 
-When one contract needs multiple instances, use `Switon\Di\Factory`.
-The property name becomes the slot, and config decides which named instance fills it.
+### What if I cannot rename the property? {#alias-redirects}
 
-Use `NamedLookupInterface` only when runtime data chooses the name.
+Set the property to `'#archive'` in the consuming service's configuration. This overrides name
+matching. If a job decides the name at runtime, use [`NamedLookupInterface::by()`](factory.md#runtime-lookup).
 
-### Alias Redirects {#alias-redirects}
+### Is a shared object local to a request? {#scope}
 
-`#[Autowired]` also accepts explicit IDs and relative aliases.
+A container can outlive a request. Keep request data in an
+[execution context](https://github.com/switon-php/core/blob/main/docs/README.md#context-state)
+or pass it as an argument.
 
-- `#cache` redirects to `Type#cache`
-- a full service ID can bypass the slot name when wiring needs to be explicit
+### How can I inspect the wiring? {#diagnostics}
 
-Use aliases at wiring edges, not as a normal business-code pattern.
-
-### Scope {#scope}
-
-DI singletons are process-scoped.
-Mutable request or connection state belongs in `Switon\Core\ContextAware` and `Switon\Core\ContextManagerInterface`, not in shared service properties.
-
-### Diagnostics {#diagnostics}
-
-Use these commands when you need to inspect the live container:
+In a Switon CLI app, compare a service's definition with the instances already resolved in
+that command's container. Inspection does not construct the target or query another worker.
 
 ```bash
-bash bin/console container:inspect --id 'App\Service\ProductService'
+bash bin/console container:inspect --id 'App\Service\LimitsInterface'
 bash bin/console container:definitions --filter 'App\Service'
 bash bin/console container:instances --filter 'App\Service'
 ```
 
----
-
 ## Configuration {#configuration}
-
-Most apps need configuration only when convention is not enough:
-
-- a service lives in a different namespace
-- a property needs a scalar override
-- one contract needs multiple named instances
 
 ### Explicit Binding {#explicit-binding}
 
+If the application supplies a different implementation, set `class` to its fully qualified name.
+For example, given an application-defined `LargeReportLimits` implementing `LimitsInterface`,
+replace the Quick Start binding in `switon.yml` with the following.
+
 ```yaml
-# switon.yml
-App\Contracts\StorageInterface:
-  class: App\Service\S3Storage
+App\Service\LimitsInterface:
+  class: App\Service\LargeReportLimits
 ```
 
 ### Named Instances {#named-instances}
 
-```yaml
-# switon.yml
-App\Service\CacheInterface:
-  class: Switon\Di\Factory
-  default:
-    uri: redis://localhost/0
-  cache:
-    uri: redis://localhost/1
-```
-
-Then inject the named slot by property name.
-
----
+Use [`Factory`](factory.md#quick-start) when several roles must coexist. Give the plain type a
+`default` slot if consumers need a fallback.
 
 ## Keep in Mind {#keep-in-mind}
 
-- Building autowired objects with `new` skips injection.
-- `?Type` does not make autowired object injection optional; use `Type|Lazy` for deferred resolution.
-- Using the container as request-state storage mixes lifecycle scopes.
-- DI resolves services, objects, named slots, and callable arguments; use [Invoker Package](https://github.com/switon-php/invoker/blob/main/docs/README.md) when you need guards or interceptors around the final callable.
-- Runtime names usually belong in `NamedLookupInterface`, not hard-coded IDs in business code.
-
----
+- Plain `new` skips injection. Injecting an existing object cannot replay its constructor.
+- Register overrides before the first `get()`. Replacing a service later leaves existing references intact.
+- A lazy proxy delays lookup until use. See [when it resolves](autowired.md#value-forms).
 
 ## Next {#next}
 
-- **To learn property injection rules:** [Autowired](autowired.md#autowired)
-- **To learn named instances:** [Factory](factory.md#factory)
-- **To answer common questions:** [FAQ](faq.md#di-faq)
-- **To understand the trade-offs:** [Design Rationale](design.md#design-rationale)
-- **For bootstrap, config merge, and service providers:** [Kernel](https://github.com/switon-php/kernel/blob/main/docs/README.md)
-- **To resolve callable arguments from HTTP or CLI:** [Binding Package](https://github.com/switon-php/binding/blob/main/docs/README.md)
-- **To run guarded and intercepted methods:** [Invoker Package](https://github.com/switon-php/invoker/blob/main/docs/README.md)
+- [Autowired](autowired.md#autowired) explains overrides, arrays and deferred lookup.
+- [Factory](factory.md#factory) covers slot names, aliases and runtime selection.
+- [FAQ](faq.md#di-faq) diagnoses missing or unexpected services.
+- [Design rationale](design.md#design-rationale) explains how names and lifetimes affect callers.
+- [Kernel](https://github.com/switon-php/kernel/blob/main/docs/README.md) handles configuration and provider startup.
+- [Binding](https://github.com/switon-php/binding/blob/main/docs/README.md) supplies arguments from HTTP and CLI input.
+- [Invoker](https://github.com/switon-php/invoker/blob/main/docs/README.md) adds guards and interceptors around method calls.

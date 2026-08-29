@@ -7,14 +7,15 @@ namespace Switon\Di;
 /**
  * Named-definition contract for one service type.
  *
- * Guidance: Use named definitions only when one service type needs multiple concrete instances plus a fallback slot.
- * Guidance: The plain type should remain the fallback slot.
+ * Guidance: Register the factory before looking up named services and reserve the plain type for fallback.
+ *
+ * The factory expands `Type#name` definitions. The plain type maps to `Type#default`.
+ * A missing default fails when the fallback is requested.
  *
  * Road-signs:
- * - expand <code>Type#name</code>
- * - keep plain <code>Type</code> as the fallback slot
- * - property name selects the slot
- * - missing <code>default</code> fails at lookup time
+ * - named service definitions: Factory
+ * - property-based selection: Injector::resolveDependency()
+ * - runtime selection by name: NamedLookupInterface
  *
  * @see \Switon\Di\Factory
  * @see \Switon\Di\NamedLookupInterface

@@ -1,84 +1,89 @@
-# `Factory` {#factory}
+# Named services with `Factory` {#factory}
 
-`Switon\Di\Factory` maps one contract to multiple named instances. The plain type resolves to `#default`.
-
-**Key features:**
-
-- **Property-name slots:** `$cache` resolves to `Type#cache`.
-- **Default fallback:** the plain `Type` resolves to `#default`.
-- **Alias slots:** one slot can point at another with `#name`.
-- **Runtime lookup:** `NamedLookupInterface` is for names that come from data.
-- **Separate bindings:** named slots stay separate from the main `Type` binding.
-
----
+Use `Switon\Di\Factory` when a single contract has several configured roles. The property type
+identifies the contract. Its name selects a role, also called a slot.
 
 ## Quick Start {#quick-start}
 
+Using the [report and store classes](../README.md#quick-start), add this to `switon.yml`.
+
 ```yaml
-# switon.yml
-Switon\Redis\ClientInterface:
+App\Service\StoreInterface:
   class: Switon\Di\Factory
   default:
-    uri: redis://localhost:6379/0
-  cache:
-    uri: redis://localhost:6379/1
-  session:
-    uri: redis://localhost:6379/2
+    path: /data
+  archive:
+    path: /history
+  backup: '#archive'
 ```
 
-```php
-use Switon\Core\Attribute\Autowired;
-use Switon\Redis\ClientInterface;
-
-class MyService
-{
-    #[Autowired] protected ClientInterface $redis;
-    #[Autowired] protected ClientInterface $cache;
-    #[Autowired] protected ClientInterface $session;
-}
-```
-
-`$redis` uses `default`; `$cache` and `$session` match their slots.
-
----
+`Factory` registers a separate service ID for each key and points the plain interface ID at
+`#default`. The `backup` alias shares the archive object. A second array with the same path
+would create a separately cached store.
 
 ## Core Concepts {#core-concepts}
 
-### Slot Matching {#slot-matching}
+### Which store will I get? {#slot-matching}
 
-- The property name is the slot name.
-- `Type#propertyName` is the first match.
-- `Type` falls back to `#default`.
-- Missing `default` fails fast for unmatched names.
+For required `StoreInterface` properties with no explicit override, the injector tries
+`StoreInterface#propertyName` before the plain interface ID.
 
-### Explicit Slot Redirects {#explicit-slot-redirects}
+| Property | Selected slot | Result |
+| --- | --- | --- |
+| `$archive` | `archive` | `/history` |
+| `$backup` | `backup` → `archive` | Same instance as `$archive` |
+| `$primary` | `default` | `/data` |
 
-Use `#name` when the property and slot names differ.
+Omitting `default` still allows direct access to registered slots. An unmatched property then fails
+when DI follows the plain type to the missing `#default`.
+
+### How do I keep a different property name? {#explicit-slot-redirects}
+
+To make the report read from the archive too, add this separate binding to `switon.yml`.
 
 ```yaml
-App\Service\MyService:
-  redis: '#cache'
+App\Service\Report:
+  primary: '#archive'
 ```
 
-### Runtime Lookup {#runtime-lookup}
+Quote the value so YAML preserves the hash. Both properties now receive the archive store.
+An explicit reference to a missing slot fails even if `default` exists.
 
-- Use `NamedLookupInterface` only when the target name comes from runtime data.
-- If the slot is fixed in code, property injection is the simpler path.
+### What if a job chooses the store? {#runtime-lookup}
 
----
+Inject `Switon\Di\NamedLookupInterface` when the name comes from runtime data.
+Pass just the slot name to `by()`. It looks up that exact ID without trying `default`.
+
+```php
+namespace App\Service;
+
+use Switon\Core\Attribute\Autowired;
+use Switon\Di\NamedLookupInterface;
+
+final class JobStores
+{
+    /** @var NamedLookupInterface<StoreInterface> */
+    #[Autowired] protected NamedLookupInterface $storeLookup;
+
+    public function path(string $name): string
+    {
+        return $this->storeLookup->by(StoreInterface::class, $name)->path();
+    }
+}
+```
+
+With the configuration above, `path('backup')` returns `/history` and `path('primary')` throws
+`Switon\Di\Exception\NotFoundException`. The property override belongs to `Report` alone.
+The property annotation limits lookups to stores. PHPStan infers the return type of `by()`
+from the class or interface passed as its first argument.
+Use `names(StoreInterface::class)` on the lookup service to list registered names.
 
 ## Keep in Mind {#keep-in-mind}
 
-- `remove(Type::class)` does not remove `Type#name` entries.
-- Unmatched names fail when there is no `default` slot.
-- `NamedLookupInterface` is not the normal path for stable slot names.
-
----
+Each ID has its own cache entry. Removing the plain type leaves its named definitions in place.
+Replacing one slot does not update existing consumers or already resolved aliases.
 
 ## Next {#next}
 
-- **To see the component overview:** [DI Package](README.md)
-- **To learn property injection:** [Autowired](autowired.md#autowired)
-- **To answer common questions:** [FAQ](faq.md#di-faq)
-- **To understand the trade-offs:** [Design Rationale](design.md#design-rationale)
-- **For bootstrap, config merge, and service providers:** [Kernel](https://github.com/switon-php/kernel/blob/main/docs/README.md)
+- [Autowired](autowired.md#explicit-wiring) covers parameter precedence and full service IDs.
+- [FAQ](faq.md#multiple-instances) explains unexpected slot choices.

@@ -11,15 +11,14 @@ use function array_keys;
 /**
  * Expands named definitions for one service type and maps the plain type to <code>#default</code>.
  *
- * Guidance: Use this when one service type needs named variants plus one fallback slot.
- * Guidance: Keep <code>#default</code> intentional; the plain type resolves to that fallback slot.
+ * Guidance: Register the factory before looking up named services and reserve the plain type for fallback.
+ *
+ * A missing default fails when the fallback is requested.
  *
  * Road-signs:
- * - register <code>Type#name</code>
- * - map plain <code>Type</code> to the fallback slot
- * - register the factory before named lookups run
- * - property name selects the slot
- * - missing <code>default</code> fails when looked up
+ * - named service definitions: FactoryInterface
+ * - property-based selection: Injector::resolveDependency()
+ * - runtime selection by name: NamedLookupInterface
  *
  * @see \Switon\Di\FactoryInterface
  * @see \Switon\Di\NamedLookupInterface

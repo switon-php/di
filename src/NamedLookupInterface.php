@@ -7,13 +7,14 @@ namespace Switon\Di;
 /**
  * Explicit lookup contract for <code>Type#name</code> services.
  *
- * Guidance: Use this only when the caller must choose a named instance directly.
- * Guidance: The plain <code>Type</code> slot remains the fallback instance.
+ * Guidance: Use a bare slot name when runtime data selects a service.
+ *
+ * A missing slot fails without trying the plain type fallback.
  *
  * Road-signs:
- * - <code>by()</code> resolves one named service
- * - <code>names()</code> lists registered names
- * - plain <code>Type</code> remains the fallback slot
+ * - explicit service selection: by()
+ * - registered slot names: names()
+ * - named definitions / fallback: FactoryInterface
  *
  * @template T of object
  *
@@ -24,13 +25,22 @@ namespace Switon\Di;
 interface NamedLookupInterface
 {
     /**
-     * @param class-string<T> $type
+     * Pass a bare slot name such as `archive`, without a leading `#`.
      *
-     * @return T
+     * @template TService of T
+     *
+     * @param class-string<TService> $type
+     *
+     * @return TService
+     *
+     * @throws \Switon\Di\Exception\NotFoundException When the requested slot is absent.
      */
     public function by(string $type, string $name): object;
 
     /**
+     * List suffixes of registered `Type#name` definitions without resolving any services.
+     * A registered `#default` contributes `default`. The plain type contributes nothing.
+     *
      * @param class-string<T> $type
      *
      * @return list<string>

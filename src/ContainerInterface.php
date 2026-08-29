@@ -9,36 +9,45 @@ namespace Switon\Di;
  *
  * Guidance: Use this only when code needs definition mutation, inspection, or explicit container-side overrides.
  *
+ * Interface conventions cover plain IDs. Named slots require registration.
+ *
  * Road-signs:
- * - mutate definitions with <code>set()</code>, <code>replace()</code>, <code>remove()</code>
- * - inspect definitions with <code>getDefinition()</code> and <code>getDefinitions()</code>
- * - inspect resolved singletons with <code>getInstances()</code>
- * - interface auto-maps and named services are resolved by convention
+ * - binding overrides: set() / replace() / remove()
+ * - definition inspection: getDefinition() / getDefinitions()
+ * - resolved singletons: getInstances()
+ * - named service registration: FactoryInterface
  *
  * @see \Switon\Core\ContainerInterface
  * @see \Switon\Di\Container
+ * @see \Switon\Di\FactoryInterface
  */
 interface ContainerInterface extends \Switon\Core\ContainerInterface
 {
     /**
-     * Remove a definition and its cached singleton instance.
+     * Remove one definition and its cached instance. Removing a factory type leaves named slots registered.
      */
     public function remove(string $id): static;
 
     /**
-     * Replace a definition after clearing its cached singleton.
+     * Remove this ID and its cached instance before registering the replacement.
      *
-     * Existing consumers keep the old instance.
+     * Passing the conventional interface-to-class mapping restores automatic lookup.
+     * Existing consumers and previously resolved aliases retain their own references.
+     * A rejected replacement does not restore the previous definition.
      */
     public function replace(string $id, mixed $definition): static;
 
     /**
-     * Return whether the container can resolve the ID from definitions, cached instances, or auto-resolution rules.
+     * Check for a cached instance, definition or conventional class candidate.
+     * A positive result does not validate constructor arguments, bindings or dependency resolution.
      */
     public function has(string $id): bool;
 
     /**
-     * Return the raw definition as registered, without instantiating the service.
+     * Read the stored definition without constructing a service.
+     *
+     * Returns `null` when the ID has no explicit definition, including conventional
+     * bindings that `get()` can still resolve.
      */
     public function getDefinition(string $id): mixed;
 

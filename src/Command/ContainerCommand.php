@@ -62,7 +62,6 @@ class ContainerCommand
         return $this->renderInstancesTable($this->filterBySubstring($this->container->getInstances(), $filter));
     }
 
-    /** Filters an associative array by substring match on the key. */
     /**
      * Filters an associative array by substring match on the key.
      *

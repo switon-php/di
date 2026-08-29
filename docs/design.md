@@ -1,38 +1,53 @@
 # Design Rationale {#design-rationale}
 
-DI is the layer that keeps Switon application code organized around dependencies instead of around the container.
-
-## See also {#see-also}
-
-- [DI Package](README.md) — wiring, autowiring, and container boundaries
-- [FAQ](faq.md#di-faq) — short answers for common wiring problems
-- [Autowired](autowired.md#autowired) — property injection rules in detail
-- [Factory](factory.md#factory) — named instances and slot selection
-- [Kernel Package](https://github.com/switon-php/kernel/blob/main/docs/README.md) — env, config merge, and provider bootstrap ordering
-- [Context Package](https://github.com/switon-php/context/blob/main/docs/README.md) — request-scoped state instead of container singletons
-
----
+Two reports use the same storage contract. One writes to the default store and the other needs
+an archive. How much of that choice should appear in the report code?
 
 ## Shared Dependency Pattern {#shared-dependency-shape}
 
-Most application drift starts when each module invents its own dependency style. DI exists to keep Switon code consistent across apps: typed properties, contract-first resolution, and a clear split between shared services and fresh objects.
+The property type names a capability. Its name describes the role. Configuration connects the
+role to a deployment choice such as a storage directory. A reader can see that a report needs
+an archive without knowing the path or the container's service IDs.
 
 ## Interface First {#interface-first}
 
-Switon treats same-namespace `XxxInterface` → `Xxx` as the normal path. That keeps the common case registration-free and pushes explicit bindings only to the cases that really need them.
+A conventional `StoreInterface` and `Store` pair gives the container a default without a duplicate
+registration. An explicit binding is useful when it adds information, such as another implementation
+or configuration values. Rejecting a redundant string mapping keeps those exceptions visible.
 
 ## Property Injection First {#property-injection-first}
 
-`#[Autowired]` keeps dependency declarations close to the class that uses them and runs before constructor logic. That makes the normal path short, but it also means plain `new` is not the injection path.
+A constructor can check several injected settings together or derive a value from them.
+That convenience depends on who creates the object. A direct `new` runs the constructor before
+an external injector has a chance to supply anything. Tests that exercise constructor logic
+should use the same [construction path](README.md#standalone) as the application.
 
-## Named Slots Instead of Named IDs in Business Code {#named-slots}
+### Why skip automatic lookup for a nullable property?
 
-When one contract needs multiple instances, DI prefers property-name slots plus `Factory` configuration. That keeps instance choice in config for stable cases and leaves runtime selection to `NamedLookupInterface` only when the target name comes from data.
+An optional callback should run only when the caller supplies one. Installing another package
+or adding a same-name slot should not silently enable it. A successful `has()` check cannot
+prove that construction will succeed, and treating every construction failure as absence would
+hide broken configuration. An explicit value expresses intent and a bad reference stays visible.
 
-## Container State Stays Process-Scoped {#container-state}
+## When does a rename change behavior? {#named-slots}
 
-`get()` returns shared instances, so the container is not a request-scoped state store. Mutable request or connection state belongs in `Switon\Core\ContextAware` and `Switon\Core\ContextManagerInterface`, not in DI singletons.
+Changing `$archive` to `$history` can silently select the default store. The property name
+participates in lookup. Review matching slots and overrides when renaming a dependency.
+If the choice varies per job, [select the slot explicitly](factory.md#runtime-lookup) at that point.
+
+## How long does a shared service live? {#container-state}
+
+The cache belongs to a container and is keyed by ID. A long-running worker can reuse the same
+service across jobs. Making a fresh report does not make its injected stores fresh.
+Keep per-job data on a short-lived owner or in a [context](https://github.com/switon-php/context/blob/main/docs/README.md).
 
 ## Bootstrap Belongs to the Framework {#bootstrap-belongs-to-the-framework}
 
-DI publishes `ContainerInterface`, `InjectorInterface`, and `Switon\Di\ServiceProvider`, but bootstrap ordering lives higher up. That keeps DI focused on wiring rules instead of startup sequencing.
+The DI provider registers the injector and callable invoker. Loading configuration and ordering
+providers belong to the [kernel](https://github.com/switon-php/kernel/blob/main/docs/README.md).
+This lets a small test exercise real DI with just the definitions it needs.
+
+## See also {#see-also}
+
+- [Property injection](autowired.md#autowiring-rules) gives the exact lookup order.
+- [FAQ](faq.md#di-faq) covers surprising results and diagnostic commands.
