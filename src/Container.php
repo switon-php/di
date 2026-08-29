@@ -464,7 +464,8 @@ class Container implements ContainerInterface
      * Build an ordinary class with the supplied parameters, bypassing its shared instance.
      *
      * An array definition selects the class. Its configured parameters are not merged into this call.
-     * A registered non-invokable object is returned unchanged. An invokable object supplies its own result.
+     * Object definitions ignore `$parameters`. An invokable object receives an empty
+     * parameter map and must return an object. Other objects are returned unchanged.
      *
      * @template T of object
      *
