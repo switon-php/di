@@ -5,13 +5,14 @@ declare(strict_types=1);
 namespace Switon\Di;
 
 /**
- * Core container contract plus mutation and inspection hooks.
+ * Inspect service definitions and instances, replace bindings or remove them.
  *
  * Guidance: Use this only when code needs definition mutation, inspection, or explicit container-side overrides.
  *
  * Interface conventions cover plain IDs. Named slots require registration.
  *
  * Road-signs:
+ * - property injection: {@see \Switon\Core\Attribute\Autowired}
  * - binding overrides: set() / replace() / remove()
  * - definition inspection: getDefinition() / getDefinitions()
  * - resolved singletons: getInstances()
