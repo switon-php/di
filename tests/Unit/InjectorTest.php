@@ -8,6 +8,7 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 use Switon\Core\Attribute\Autowired;
 use Switon\Di\Event\FactoryObjectInjected;
 use Switon\Di\Exception\MissingConfigurationException;
+use Switon\Di\Exception\ServiceInjectionException;
 use Switon\Di\Tests\Fixtures\{DiCoverageAmbiguousConcretesHost,
     DiCoverageAmbiguousInterfacesHost,
     DiCoverageConcreteEmailHost,
@@ -33,6 +34,8 @@ use Switon\Di\Tests\Fixtures\{DiCoverageAmbiguousConcretesHost,
 use Switon\Di\Tests\TestCase;
 use ArrayIterator;
 use NonExistentInterface;
+use Countable;
+use Iterator;
 
 /**
  * Test cases for AutowiredInjector functionality.
@@ -246,6 +249,36 @@ class InjectorTest extends TestCase
         $this->injector->inject($service);
 
         $this->assertNull($service->service);
+    }
+
+    public function testNullablePropertyRequiresAnExplicitValueEvenWhenBothLookupsWouldSucceed(): void
+    {
+        $default = new TestService();
+        $named = new TestService();
+        $this->container->set(TestServiceInterface::class, $default);
+        $this->container->set(TestServiceInterface::class . '#service', $named);
+        $owner = new class () {
+            #[Autowired] public ?TestServiceInterface $service;
+        };
+
+        $this->injector->inject($owner);
+        $this->assertNull($owner->service);
+
+        $this->injector->inject($owner, [TestServiceInterface::class => $default]);
+        $this->assertSame($default, $owner->service);
+
+        $this->injector->inject($owner, ['service' => '#service', TestServiceInterface::class => $default]);
+        $this->assertSame($named, $owner->service);
+    }
+
+    public function testExplicitMissingSlotOnNullablePropertyFailsInsteadOfBecomingNull(): void
+    {
+        $owner = new class () {
+            #[Autowired] public ?TestServiceInterface $service;
+        };
+
+        $this->expectException(\Switon\Di\Exception\ServiceInjectionException::class);
+        $this->injector->inject($owner, ['service' => '#missing']);
     }
 
     public function testPropertyInjectionWithNullableObjectTypeUsesExplicitInstance(): void
@@ -1233,6 +1266,28 @@ class InjectorTest extends TestCase
         $this->injector->inject(new DiCoverageIntersectionHost());
     }
 
+    public function testIntersectionFirstInUnionReportsTheProperty(): void
+    {
+        $host = new class () {
+            #[Autowired] public (Countable&Iterator)|TestServiceInterface $items;
+        };
+
+        $this->expectException(ServiceInjectionException::class);
+        $this->expectExceptionMessage('::$items uses intersection type');
+        $this->injector->inject($host);
+    }
+
+    public function testIntersectionLastInUnionReportsTheProperty(): void
+    {
+        $host = new class () {
+            #[Autowired] public TestServiceInterface|(Countable&Iterator) $items;
+        };
+
+        $this->expectException(ServiceInjectionException::class);
+        $this->expectExceptionMessage('::$items uses intersection type');
+        $this->injector->inject($host);
+    }
+
     public function testUnionOfTwoInterfacesWithoutLazyThrowsAmbiguous(): void
     {
         $this->expectException(\Switon\Di\Exception\ServiceInjectionException::class);
@@ -1287,6 +1342,24 @@ class InjectorTest extends TestCase
         $this->fail('Expected FactoryObjectInjected event');
     }
 
+    public function testFactoryObjectInjectedDoesNotCreateUnresolvedDispatcher(): void
+    {
+        $dispatcher = $this->createEventDispatcherStub();
+        $this->container->set(EventDispatcherInterface::class, $dispatcher);
+        $this->container->set(TestServiceInterface::class, new \Switon\Di\Factory([
+            'custom' => TestService::class,
+        ]));
+
+        $service = new class () {
+            #[Autowired] public TestServiceInterface $svc;
+        };
+
+        $this->injector->inject($service, ['svc' => '#custom']);
+
+        $this->assertArrayNotHasKey(EventDispatcherInterface::class, $this->container->getInstances());
+        $this->assertSame([], $dispatcher->dispatchedEvents);
+    }
+
     /** Inline array values for object-typed #[Autowired] properties are resolved via the container make() path. */
     public function testAutowiredObjectPropertyResolvesInlineArrayDefinition(): void
     {
@@ -1316,6 +1389,17 @@ class InjectorTest extends TestCase
         $this->assertSame($chosen, $host->svc);
     }
 
+    public function testMissingInstanceReportsSlotAndServiceId(): void
+    {
+        $host = new class () {
+            #[Autowired(instances: true)] public array $services;
+        };
+
+        $this->expectException(ServiceInjectionException::class);
+        $this->expectExceptionMessage('::$services["archive"]: service "missing.archive"');
+        $this->injector->inject($host, ['services' => ['archive' => 'missing.archive']]);
+    }
+
     /** instances: true inline definition where make() fails wraps NotFoundException as ServiceInjectionException. */
     public function testInjectInstancesInlineMakeNotFoundWrapsServiceInjectionException(): void
     {
@@ -1323,7 +1407,8 @@ class InjectorTest extends TestCase
             #[Autowired(instances: true)] protected array $services;
         };
 
-        $this->expectException(\Switon\Di\Exception\ServiceInjectionException::class);
+        $this->expectException(ServiceInjectionException::class);
+        $this->expectExceptionMessage('::$services["slot"]: service "Switon\\Di\\Tests\\Fixtures\\NonexistentInlineClass"');
 
         $this->injector->inject($service, [
             'services' => [

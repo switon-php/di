@@ -6,7 +6,6 @@ namespace Switon\Di;
 
 use Psr\EventDispatcher\EventDispatcherInterface;
 use ReflectionClass;
-use ReflectionIntersectionType;
 use ReflectionNamedType;
 use ReflectionProperty;
 use ReflectionType;
@@ -36,19 +35,17 @@ use function str_ends_with;
 use function str_starts_with;
 
 /**
- * Inject <code>#[Autowired]</code> properties from container services and config values.
+ * Fills typed `#[Autowired]` properties before the container calls the constructor.
  *
- * Guidance: Property injection is interface-first; use explicit IDs only for named services, aliases, or lazy resolution.
- * Guidance: Use this at object construction boundaries, not for general-purpose service location.
+ * Guidance: Use a required interface for automatic lookup, a nullable interface for explicit
+ * opt-in, or a union with `Lazy` for deferred lookup.
  *
  * Road-signs:
- * - inject <code>#[Autowired]</code>
- * - resolve service <code>resolveDependency()</code>
- * - arrays via <code>injectAutowiredArray()</code> or <code>injectInstances()</code>
- * - named service resolution emits <code>FactoryObjectInjected</code>
- * - union autowiring only works when the target stays unambiguous
- * - scalar, array, and nullable object values come from parameters or defaults, not service lookup
- * - non-nullable object values resolve from the container; string parameters are service IDs
+ * - Property-name overrides take precedence over type-keyed overrides.
+ * - Without either, nullable objects receive `null` even if a matching service exists.
+ * - Required lookup tries `Type#property` before `Type`.
+ * - Explicit missing IDs fail instead of falling back.
+ * - `instances: true` resolves array entries after merging defaults.
  *
  * @see \Switon\Core\InjectorInterface
  * @see \Switon\Core\Attribute\Autowired
@@ -72,8 +69,6 @@ class Injector implements InjectorInterface
     {
         $rClass ??= new ReflectionClass($object);
 
-        // Get all properties including inherited ones (public, protected, and private)
-        // Private properties are supported to align with Autowired attribute documentation.
         $properties = $rClass->getProperties(
             ReflectionProperty::IS_PUBLIC | ReflectionProperty::IS_PROTECTED | ReflectionProperty::IS_PRIVATE
         );
@@ -85,46 +80,36 @@ class Injector implements InjectorInterface
                 continue;
             }
 
-            $isInstances = $autowiredAttribute->isInstances();
-
-            if ($property->hasType()) {
-                $rType = $property->getType();
-                if ($rType instanceof ReflectionIntersectionType) {
-                    ServiceInjectionException::raise('{class}::${property} uses intersection type (A&B) which is not supported for autowiring, use single type instead', ['class' => $object::class, 'property' => $property->getName()]);
-                }
-                $type = $this->getFirstType($rType);
-
-                if ($type->isBuiltin()) {
-                    $typeName = $type->getName();
-                    if ($typeName === 'array') {
-                        if ($isInstances) {
-                            $this->injectInstances($property, $object, $parameters);
-                        } else {
-                            $this->injectAutowiredArray($property, $object, $parameters);
-                        }
-                    } else {
-                        $this->injectAutowiredScalar($property, $object, $parameters);
-                    }
-                } else {
-                    $this->injectAutowiredObject($property, $object, $parameters);
-                }
-            } else {
+            $rType = $property->getType();
+            if ($rType === null) {
                 MissingTypeDeclarationException::raise('{class}::${property} marked with #[Autowired] must have a type declaration', ['class' => $object::class, 'property' => $property->getName()]);
+            }
+
+            $first = $rType instanceof ReflectionUnionType ? $rType->getTypes()[0] : $rType;
+            $type = $this->requireNamedType($first, $property, $object);
+            if (!$type->isBuiltin()) {
+                $this->injectAutowiredObject($property, $object, $parameters);
+            } elseif ($type->getName() !== 'array') {
+                $this->injectAutowiredScalar($property, $object, $parameters);
+            } elseif ($autowiredAttribute->isInstances()) {
+                $this->injectInstances($property, $object, $parameters);
+            } else {
+                $this->injectAutowiredArray($property, $object, $parameters);
             }
         }
     }
 
-
-    /** Return the first named type from a reflection type (named/union). */
-    protected function getFirstType(ReflectionType $rType): ReflectionNamedType
+    /** A union member can itself be an intersection, such as (A&B)|C. */
+    private function requireNamedType(ReflectionType $type, ReflectionProperty $property, object $object): ReflectionNamedType
     {
-        if ($rType instanceof ReflectionNamedType) {
-            return $rType;
+        if (!$type instanceof ReflectionNamedType) {
+            ServiceInjectionException::raise(
+                '{class}::${property} uses intersection type {type} which is not supported for autowiring, use a single type instead',
+                ['class' => $object::class, 'property' => $property->getName(), 'type' => (string)$type]
+            );
         }
 
-        // ReflectionUnionType has getTypes()
-        /** @var ReflectionUnionType $rType */
-        return $rType->getTypes()[0];
+        return $type;
     }
 
     /** Return the string form of a reflection type. */
@@ -136,11 +121,24 @@ class Injector implements InjectorInterface
     /** Dispatch DI event when dispatcher is available. */
     protected function dispatchEvent(object $event): void
     {
-        if ($this->container->has(EventDispatcherInterface::class)) {
-            $dispatcher = $this->container->get(EventDispatcherInterface::class);
+        // Match Container's lifecycle boundary: do not create the dispatcher solely to emit an event.
+        if ($this->container instanceof Container) {
+            $dispatcher = $this->container->getInstances()[EventDispatcherInterface::class] ?? null;
             if ($dispatcher instanceof EventDispatcherInterface) {
                 $dispatcher->dispatch($event);
             }
+            return;
+        }
+
+        if (!$this->container->has(EventDispatcherInterface::class)) {
+            return;
+        }
+
+        // A custom container binding may return an object that does not implement the ID's contract.
+        /** @var mixed $dispatcher */
+        $dispatcher = $this->container->get(EventDispatcherInterface::class);
+        if ($dispatcher instanceof EventDispatcherInterface) {
+            $dispatcher->dispatch($event);
         }
     }
 
@@ -148,7 +146,8 @@ class Injector implements InjectorInterface
     /**
      * {@inheritDoc}
      *
-     * Guidance: Relative references like <code>#redisDb</code> are config syntax; property names stay the slot selector.
+     * An explicit ID bypasses fallback. A leading `#` makes it relative to the requested type.
+     * With no ID, try the named slot before the plain type.
      */
     public function resolveDependency(string $type, string $name, ?string $value): object
     {
@@ -174,6 +173,8 @@ class Injector implements InjectorInterface
      * Inject non-builtin <code>#[Autowired]</code> object properties.
      *
      * Supports explicit IDs, <code>Type#property</code> aliases, union selection, and <code>Lazy|Type</code>.
+     *
+     * @param array<string, mixed> $parameters
      */
     protected function injectAutowiredObject(ReflectionProperty $property, object $object, array $parameters): void
     {
@@ -195,7 +196,8 @@ class Injector implements InjectorInterface
         if (!$hasParameter) {
             if ($rType instanceof ReflectionUnionType) {
                 // For union types, try to find a matching type in parameters
-                foreach ($rType->getTypes() as $type) {
+                foreach ($rType->getTypes() as $member) {
+                    $type = $this->requireNamedType($member, $property, $object);
                     $typeName = $type->getName();
                     if ($typeName !== Lazy::class && !$type->isBuiltin()) {
                         if (isset($parameters[$typeName])) {
@@ -234,7 +236,8 @@ class Injector implements InjectorInterface
                 $interfaceTypes = [];
                 $nonFlagTypes = [];
 
-                foreach ($types as $type) {
+                foreach ($types as $member) {
+                    $type = $this->requireNamedType($member, $property, $object);
                     $typeName = $type->getName();
 
                     if ($typeName === Lazy::class) {
@@ -351,7 +354,11 @@ class Injector implements InjectorInterface
         }
     }
 
-    /** Inject scalar autowired values from parameters or defaults. */
+    /**
+     * Inject scalar autowired values from parameters or defaults.
+     *
+     * @param array<string, mixed> $parameters
+     */
     protected function injectAutowiredScalar(ReflectionProperty $property, object $object, array $parameters): void
     {
         $name = $property->getName();
@@ -377,7 +384,11 @@ class Injector implements InjectorInterface
         }
     }
 
-    /** Merge array config with the property default; null removes keys. */
+    /**
+     * Merge array config with the property default; null removes keys.
+     *
+     * @return array<int|string, mixed>
+     */
     protected function mergeArrayWithDefault(mixed $configValue, ReflectionProperty $property): array
     {
         // 1. Handle Traversable (full override, no merging)
@@ -401,13 +412,26 @@ class Injector implements InjectorInterface
         return $this->filterNullValues(is_array($configValue) ? $configValue : []);
     }
 
-    /** Convert Traversable config to plain array. */
+    /**
+     * Convert Traversable config to plain array.
+     *
+     * @param Traversable<int|string, mixed> $value
+     *
+     * @return array<int|string, mixed>
+     */
     protected function handleTraversableValue(Traversable $value): array
     {
         return iterator_to_array($value);
     }
 
-    /** Remove default keys explicitly nulled by config. */
+    /**
+     * Remove default keys explicitly nulled by config.
+     *
+     * @param array<int|string, mixed> $default
+     * @param array<int|string, mixed> $config
+     *
+     * @return array<int|string, mixed>
+     */
     protected function removeNullKeysFromDefault(array $default, array $config): array
     {
         foreach ($default as $key => $defaultVal) {
@@ -419,7 +443,14 @@ class Injector implements InjectorInterface
         return $default;
     }
 
-    /** Merge config over default and filter null markers from the result. */
+    /**
+     * Merge config over default and filter null markers from the result.
+     *
+     * @param array<int|string, mixed> $config
+     * @param array<int|string, mixed> $default
+     *
+     * @return array<int|string, mixed>
+     */
     protected function mergeWithDefault(array $config, array $default): array
     {
         // Remove keys from default when config has null (null removes keys)
@@ -438,13 +469,23 @@ class Injector implements InjectorInterface
         return $this->filterNullValues($result);
     }
 
-    /** Drop null values from a merged array result. */
+    /**
+     * Drop null values from a merged array result.
+     *
+     * @param array<int|string, mixed> $array
+     *
+     * @return array<int|string, mixed>
+     */
     protected function filterNullValues(array $array): array
     {
         return array_filter($array, static fn ($value) => $value !== null, ARRAY_FILTER_USE_BOTH);
     }
 
-    /** Inject plain array autowired values with default merge semantics. */
+    /**
+     * Inject plain array autowired values with default merge semantics.
+     *
+     * @param array<string, mixed> $parameters
+     */
     protected function injectAutowiredArray(ReflectionProperty $property, object $object, array $parameters): void
     {
         $name = $property->getName();
@@ -475,6 +516,8 @@ class Injector implements InjectorInterface
      * Inject <code>#[Autowired(instances: true)]</code> arrays.
      *
      * Each entry must be a service ID string or an inline definition with <code>class</code>.
+     *
+     * @param array<string, mixed> $parameters
      */
     protected function injectInstances(ReflectionProperty $property, object $object, array $parameters): void
     {
@@ -515,31 +558,31 @@ class Injector implements InjectorInterface
             );
         }
 
-        // Convert service IDs or inline definitions to actual instances
-        // String: service ID resolved via get() (singleton)
-        // Array with 'class' key: inline definition resolved via make() (new instance with parameters)
-        // Array without 'class' key: invalid, throw
         $instances = [];
-        foreach ($array as $key => $id) {
+        foreach ($array as $key => $entry) {
+            if (is_string($entry)) {
+                $id = $entry;
+            } elseif (is_array($entry)) {
+                $id = $entry['class'] ?? MissingConfigurationException::raise(
+                    '{class}::${property}["{key}"]: inline definition requires "class" key',
+                    ['class' => $property->class, 'property' => $name, 'key' => $key]
+                );
+            } else {
+                MissingConfigurationException::raise(
+                    '{class}::${property}["{key}"]: expected string (service ID) or array with "class" key, got {type}',
+                    ['class' => $property->class, 'property' => $name, 'key' => $key, 'type' => get_debug_type($entry)]
+                );
+            }
+
             try {
-                if (is_array($id)) {
-                    if (!isset($id['class'])) {
-                        MissingConfigurationException::raise(
-                            '{class}::${property}["{key}"]: inline definition requires "class" key',
-                            ['class' => $property->class, 'property' => $name, 'key' => $key]
-                        );
-                    }
-                    $instances[$key] = $this->container->make($id['class'], $id);
-                } elseif (is_string($id)) {
-                    $instances[$key] = $this->container->get($id);
-                } else {
-                    MissingConfigurationException::raise(
-                        '{class}::${property}["{key}"]: expected string (service ID) or array with "class" key, got {type}',
-                        ['class' => $property->class, 'property' => $name, 'key' => $key, 'type' => get_debug_type($id)]
-                    );
-                }
-            } catch (NotFoundException $e) {
-                ServiceInjectionException::raise('{class}::${property}["{key}"]: service "{service}" not found in container', ['class' => $property->class, 'property' => $name, 'service' => is_string($id) ? $id : ($id['class'] ?? 'unknown'), 'key' => $key]);
+                $instances[$key] = is_string($entry)
+                    ? $this->container->get($id)
+                    : $this->container->make($id, $entry);
+            } catch (NotFoundException) {
+                ServiceInjectionException::raise(
+                    '{class}::${property}["{key}"]: service "{service}" not found in container',
+                    ['class' => $property->class, 'property' => $name, 'service' => $id, 'key' => $key]
+                );
             }
         }
 
