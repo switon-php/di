@@ -323,7 +323,7 @@ class Injector implements InjectorInterface
 
             $hint = str_ends_with($type, 'Interface')
                 ? 'Check spelling or register implementation in config'
-                : 'Check namespace, spelling, or register in config';
+                : 'Check namespace, spelling, or register in config. Read the container binding before adding a fallback.';
 
             ServiceInjectionException::raise(
                 '{class}::${property} cannot resolve service of type {type}: not registered in container (tried: {tried}). Hint: {hint}',
