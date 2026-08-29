@@ -9,14 +9,14 @@ use ReflectionProperty;
 use Switon\Core\Lazy;
 use Error;
 
-use function call_user_func_array;
 use function str_starts_with;
 
 /**
  * Defers property service resolution for <code>Type|Lazy</code> injections.
  *
- * Use this for optional delayed resolution on property access only.
- * The first read swaps the proxy property for the resolved service instance.
+ * Reading the owner property returns the proxy. The first forwarded method call or
+ * property read resolves the service and writes it back to the owner. A missing
+ * target fails at that point. The proxy implements `Lazy`, not the target interface.
  *
  * @see \Switon\Core\Lazy
  * @see \Switon\Core\Attribute\Autowired
@@ -80,11 +80,11 @@ class LazyPropertyProxy implements Lazy
     /**
      * Resolves service on first method call, then forwards the call to the resolved instance.
      *
-     * @param array<int, mixed> $args
+     * @param array<int|string, mixed> $args
      */
     public function __call(string $name, array $args): mixed
     {
         $service = $this->resolve();
-        return call_user_func_array([$service, $name], $args);
+        return $service->$name(...$args);
     }
 }

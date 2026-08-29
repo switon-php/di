@@ -122,6 +122,24 @@ class LazyPropertyProxyTest extends TestCase
         $this->assertSame($expectedService, $testObject->{$propertyName});
     }
 
+    public function testFirstCallForwardsNamedArgumentsInCallerOrder(): void
+    {
+        $service = new class () {
+            public function join(string $first, string $last): string
+            {
+                return "$first $last";
+            }
+        };
+        $owner = new class () {
+            public object $service;
+        };
+        $this->container->set('named.service', $service);
+        $owner->service = $this->createProxy($owner, 'service', $service::class, 'named.service');
+
+        self::assertSame('Ada Lovelace', $owner->service->join(last: 'Lovelace', first: 'Ada'));
+        self::assertSame($service, $owner->service);
+    }
+
     public function testLazyPropertyProxyCallWithExplicitServiceId(): void
     {
         // Arrange
